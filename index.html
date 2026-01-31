@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Gesture Particles </title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #050505; font-family: 'Courier New', Courier, monospace; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #video-input { position: absolute; top: 10px; left: 10px; width: 160px; height: 120px; z-index: 2; transform: scaleX(-1); opacity: 0.5; border: 1px solid #333; border-radius: 8px; }
+        #ui { position: absolute; bottom: 20px; left: 20px; color: white; z-index: 2; pointer-events: none; background: rgba(0,0,0,0.5); padding: 15px; border-radius: 10px; border: 1px solid #333; }
+        h1 { font-size: 1.5rem; margin: 0 0 5px 0; text-transform: uppercase; color: #00ffcc; text-shadow: 0 0 10px #00ffcc; }
+        p { font-size: 0.9rem; color: #ddd; margin: 2px 0; }
+        .highlight { color: #ff0055; font-weight: bold; }
+        .loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #00ffcc; font-size: 24px; z-index: 10; font-family: sans-serif; }
+    </style>
+</head>
+<body>
+   
+<div class="loading" id="loader">Loading Magic...</div>
+<video id="video-input" playsinline></video>
+<div id="canvas-container"></div>
+
+<div id="ui">
+    <h1 id="shape-name">Nebula</h1>
+    <p>✌️ <b>Show 2 Fingers</b> <span class="highlight"></span></p>
+    <p>🖐 <b>Open/Close Hand</b> </p>
+    <p>↔️ <b>Swipe Hand:</b> Change Shapes (Heart, Sphere, etc)</p>
+</div>
+
+<script async src="https://unpkg.com/es-module-shims@1.6.3/dist/es-module-shims.js"></script>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.154.0/build/three.module.js",
+      "@mediapipe/hands": "https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js",
+      "@mediapipe/camera_utils": "https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"
+    }
+  }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+   
+    const PARTICLE_COUNT = 5000; 
+    const PARTICLE_SIZE = 0.12;
+    const LERP_SPEED = 0.08; 
+    
+    
+    let currentShape = 'nebula';
+    let targetPositions = [];
+    let isPinching = false;
+    let isVictoryGesture = false; 
+    let handCentroid = { x: 0.5, y: 0.5 };
+    
+ 
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.z = 18;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    container.appendChild(renderer.domElement);
+
+    
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    
+   
+    for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+        positions[i] = (Math.random() - 0.5) * 30;
+        colors[i] = 1.0;
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    
+    const sprite = new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/spark1.png');
+    
+    const material = new THREE.PointsMaterial({
+        size: PARTICLE_SIZE,
+        map: sprite,
+        vertexColors: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.8
+    });
+
+    const particles = new THREE.Points(geometry, material);
+    scene.add(particles);
+
+    
+    function createTextPoints(text) {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        const width = 600; 
+        const height = 200;
+        canvas.width = width;
+        canvas.height = height;
+
+        
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 100px Arial'; 
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, width / 2, height / 2);
+
+        // Scan Pixels
+        const imageData = ctx.getImageData(0, 0, width, height);
+        const data = imageData.data;
+        const validPoints = [];
+
+        for (let y = 0; y < height; y += 2) { // Skip some pixels for performance
+            for (let x = 0; x < width; x += 2) {
+                const index = (y * width + x) * 4;
+                if (data[index] > 128) { // If pixel is bright (white text)
+                    // Map 2D canvas to 3D world
+                    const pX = (x - width / 2) * 0.06;
+                    const pY = -(y - height / 2) * 0.06; // Flip Y
+                    validPoints.push(new THREE.Vector3(pX, pY, 0));
+                }
+            }
+        }
+        return validPoints;
+    }
+
+    
+    const NamePoints = createTextPoints("PRANAY");
+
+    // --- SHAPE GENERATORS ---
+    const shapes = {
+        nebula: () => {
+            const arr = [];
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                arr.push(new THREE.Vector3((Math.random()-0.5)*25, (Math.random()-0.5)*25, (Math.random()-0.5)*25));
+            }
+            return arr;
+        },
+        heart: () => {
+            const arr = [];
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                // Better Heart Equation
+                const t = Math.random() * Math.PI * 2; // angle
+                const yScale = Math.random(); // volume
+                
+                // 2D Shape
+                let x = 16 * Math.pow(Math.sin(t), 3);
+                let y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                
+                // Add depth (Z) to make it 3D
+                let z = (Math.random() - 0.5) * 6;
+                
+                // Scale it down
+                arr.push(new THREE.Vector3(x * 0.5, y * 0.5, z));
+            }
+            return arr;
+        },
+        sphere: () => {
+            const arr = [];
+            const radius = 8;
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                const phi = Math.acos(-1 + (2 * i) / PARTICLE_COUNT);
+                const theta = Math.sqrt(PARTICLE_COUNT * Math.PI) * phi;
+                arr.push(new THREE.Vector3(
+                    radius * Math.cos(theta) * Math.sin(phi),
+                    radius * Math.sin(theta) * Math.sin(phi),
+                    radius * Math.cos(phi)
+                ));
+            }
+            return arr;
+        },
+        textName: () => {
+            const arr = [];
+            // If we have text points, use them
+            if (NamePoints.length > 0) {
+                for (let i = 0; i < PARTICLE_COUNT; i++) {
+                    // Loop through the valid text points
+                    const p = NamePoints[i % NamePoints.length];
+                    // Add slight jitter so it doesn't look too flat
+                    const jitter = 0.05; 
+                    arr.push(new THREE.Vector3(
+                        p.x + (Math.random()-0.5)*jitter, 
+                        p.y + (Math.random()-0.5)*jitter, 
+                        p.z + (Math.random()-0.5)*jitter
+                    ));
+                }
+            } else {
+                // Fallback if text generation failed
+                return shapes.sphere();
+            }
+            return arr;
+        }
+    };
+
+    // --- LOGIC HANDLING ---
+    const shapeKeys = ['nebula', 'heart', 'sphere']; // Cycle loop excludes 'textName' initially
+    let shapeIndex = 0;
+    
+    function setShape(key) {
+        // Update UI
+        if(key === 'textName') {
+             document.getElementById('shape-name').innerHTML = "<span style='color:#ff0055'></span>";
+        } else {
+             document.getElementById('shape-name').innerText = key.toUpperCase();
+        }
+
+        currentShape = key;
+        const vecArr = shapes[key]();
+        
+        targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+        for(let i=0; i<PARTICLE_COUNT; i++) {
+            targetPositions[i*3] = vecArr[i].x;
+            targetPositions[i*3+1] = vecArr[i].y;
+            targetPositions[i*3+2] = vecArr[i].z;
+        }
+    }
+
+    setShape('nebula');
+
+    // --- RENDER LOOP ---
+    function animate() {
+        requestAnimationFrame(animate);
+
+        const posAttr = geometry.attributes.position;
+        const colAttr = geometry.attributes.color;
+        
+        const time = Date.now() * 0.001;
+        const baseHue = (time * 0.1) % 1; 
+        const color = new THREE.Color();
+
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            const idx = i * 3;
+            
+            let tx = targetPositions[idx];
+            let ty = targetPositions[idx+1];
+            let tz = targetPositions[idx+2];
+
+            // 1. Interaction Logic
+            if (isPinching) {
+                // Implode to center
+                tx *= 0.05; ty *= 0.05; tz *= 0.05;
+            } else if (currentShape === 'textName') {
+                // If it's text, keep it mostly steady, maybe slight wave
+                ty += Math.sin(time * 3 + tx * 0.5) * 0.1; 
+            } else {
+                // General breathing for other shapes
+                const breath = 1 + Math.sin(time * 1.5 + i) * 0.03;
+                tx *= breath; ty *= breath; tz *= breath;
+            }
+
+            // 2. Move Particle (Lerp)
+            posAttr.array[idx] += (tx - posAttr.array[idx]) * LERP_SPEED;
+            posAttr.array[idx+1] += (ty - posAttr.array[idx+1]) * LERP_SPEED;
+            posAttr.array[idx+2] += (tz - posAttr.array[idx+2]) * LERP_SPEED;
+
+            // 3. Color Logic
+            if(currentShape === 'textName') {
+                // Golden/Orange glow for name
+                 color.setHSL(0.05 + Math.sin(time+tx)*0.1, 1.0, 0.6);
+            } else if (currentShape === 'heart') {
+                // Pink/Red for heart
+                 color.setHSL(0.95 + Math.random()*0.1, 0.9, 0.5);
+            } else {
+                // Rainbow for others
+                color.setHSL((baseHue + (tx/10)) % 1, 0.8, 0.7);
+            }
+            
+            colAttr.array[idx] = color.r;
+            colAttr.array[idx+1] = color.g;
+            colAttr.array[idx+2] = color.b;
+        }
+
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+
+        // Mouse/Hand Rotation effect
+        particles.rotation.y += 0.002;
+        particles.rotation.x = (handCentroid.y - 0.5) * 0.5; 
+        particles.rotation.y += (handCentroid.x - 0.5) * 0.05;
+
+        renderer.render(scene, camera);
+    }
+
+    animate();
+
+    // --- MEDIAPIPE & CAMERA ---
+    const videoElement = document.getElementById('video-input');
+    
+    // Fallback script injection for MediaPipe
+    const scriptHands = document.createElement('script');
+    scriptHands.src = "https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js";
+    scriptHands.onload = () => {
+        const scriptCam = document.createElement('script');
+        scriptCam.src = "https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js";
+        scriptCam.onload = startTracking;
+        document.body.appendChild(scriptCam);
+    };
+    document.body.appendChild(scriptHands);
+
+    function startTracking() {
+        document.getElementById('loader').style.display = 'none';
+        
+        const hands = new window.Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6, // Higher confidence for gesture check
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults(onResults);
+
+        const cameraUtils = new window.Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+        cameraUtils.start();
+    }
+
+    let lastSwitchTime = 0;
+
+    function onResults(results) {
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // LANDMARKS: 
+            // 8: Index Tip, 12: Middle Tip, 16: Ring Tip, 20: Pinky Tip
+            // 5, 9, 13, 17: Knuckles (MCP)
+            // 0: Wrist
+
+            const indexTip = landmarks[8];
+            const middleTip = landmarks[12];
+            const ringTip = landmarks[16];
+            const pinkyTip = landmarks[20];
+            const wrist = landmarks[0];
+            const thumbTip = landmarks[4];
+
+            // Update Hand Center for rotation
+            handCentroid = { x: 1 - indexTip.x, y: indexTip.y };
+
+            // --- GESTURE RECOGNITION ---
+            
+            // 1. Check for PINCH (Thumb + Index close)
+            const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+            isPinching = pinchDist < 0.05;
+
+            // 2. Check for VICTORY/PEACE Sign (Index & Middle up, others down)
+            // A finger is "up" if Tip Y is significantly higher (lower value) than knuckle Y
+            const isIndexUp = indexTip.y < landmarks[6].y;
+            const isMiddleUp = middleTip.y < landmarks[10].y;
+            const isRingDown = ringTip.y > landmarks[14].y;
+            const isPinkyDown = pinkyTip.y > landmarks[18].y;
+
+            const detectedVictory = isIndexUp && isMiddleUp && isRingDown && isPinkyDown;
+
+            // State Machine for Shape Switching
+            if (detectedVictory) {
+                if (currentShape !== 'textName') {
+                    setShape('textName');
+                    isVictoryGesture = true;
+                }
+            } else if (isVictoryGesture && !detectedVictory) {
+                // If we WERE doing victory, but stopped, go back to normal cycle
+                isVictoryGesture = false;
+                setShape(shapeKeys[shapeIndex]);
+            } else {
+                // Normal Swipe Navigation
+                const now = Date.now();
+                const x = 1 - landmarks[8].x; // Flip X
+                
+                if (now - lastSwitchTime > 1500 && !isVictoryGesture) {
+                    if (x < 0.15) { // Left Edge
+                        shapeIndex = (shapeIndex - 1 + shapeKeys.length) % shapeKeys.length;
+                        setShape(shapeKeys[shapeIndex]);
+                        lastSwitchTime = now;
+                    } else if (x > 0.85) { // Right Edge
+                        shapeIndex = (shapeIndex + 1) % shapeKeys.length;
+                        setShape(shapeKeys[shapeIndex]);
+                        lastSwitchTime = now;
+                    }
+                }
+            }
+        }
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+</script>
+</body>
+</html>
